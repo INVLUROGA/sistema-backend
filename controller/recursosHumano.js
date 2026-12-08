@@ -192,8 +192,11 @@ const COLUMNAS_JORNADA = [
   "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO", "DOMINGO",
 ].flatMap((dia) => [`${dia}_ENTRADA`, `${dia}_SALIDA`]);
 const FORMATO_HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
+// Máximo de semanas alternadas de un horario (el frontend usa el mismo máximo).
+// Menos de 10: "semana" se guarda como texto y se ordena como texto ("10" < "2").
+const MAX_SEMANAS_JORNADA = 8;
 
-// Horario del contrato (planilla): una semana, o dos que se alternan (intersemana).
+// Horario del contrato (planilla): una semana, o varias que se alternan en ciclo.
 // semanas = [] si aún no tiene.
 const obtenerJornadaxPlanilla = async (req = request, res = response) => {
   try {
@@ -218,8 +221,8 @@ const obtenerJornadaxPlanilla = async (req = request, res = response) => {
   }
 };
 // Guarda el horario del contrato. Las semanas se repiten en ciclo desde la fecha_desde de la
-// planilla (semana 1 = la semana en que empezó el trabajo; con intersemana: 1, 2, 1, 2...).
-// Body: { semanas: [{ LUNES_ENTRADA: "07:00", LUNES_SALIDA: "15:00", ... }, {...}?] }
+// planilla (semana 1 = la semana en que empezó el trabajo; con 3 alternadas: 1, 2, 3, 1, 2, 3...).
+// Body: { semanas: [{ LUNES_ENTRADA: "07:00", LUNES_SALIDA: "15:00", ... }, ...] } (1 a MAX_SEMANAS_JORNADA)
 const updateJornadaxPlanilla = async (req = request, res = response) => {
   try {
     const { id_planilla } = req.params;
@@ -230,8 +233,8 @@ const updateJornadaxPlanilla = async (req = request, res = response) => {
       return res.status(404).json({ msg: "Planilla no encontrada" });
     }
     const { semanas } = req.body;
-    if (!Array.isArray(semanas) || semanas.length < 1 || semanas.length > 2) {
-      return res.status(400).json({ msg: "Envía 1 semana, o 2 si es intersemana" });
+    if (!Array.isArray(semanas) || semanas.length < 1 || semanas.length > MAX_SEMANAS_JORNADA) {
+      return res.status(400).json({ msg: `Envía de 1 a ${MAX_SEMANAS_JORNADA} semanas` });
     }
     const horarios = [];
     for (const [i, semana] of semanas.entries()) {
@@ -248,7 +251,7 @@ const updateJornadaxPlanilla = async (req = request, res = response) => {
 
     const uid_jornada = planilla.uid_jornada || uuid.v4();
     await db.transaction(async (transaction) => {
-      // Se reemplazan las semanas del contrato (pasar de intersemana a una semana quita la 2)
+      // Se reemplazan las semanas del contrato (al bajar la cantidad se quitan las sobrantes)
       await Jornada.destroy({ where: { uid_jornada }, transaction });
       await Jornada.bulkCreate(
         horarios.map((horario, i) => ({
@@ -279,7 +282,7 @@ const sumarDia = (fecha) => {
 };
 // Días laborables [{ fecha: YYYY-MM-DD, entrada: "HH:mm" }] de desde a hasta, ambos incluidos, según el horario del contrato:
 // los días con horario. Las semanas se cuentan como en el reporte de asistencia (semana 1 = de
-// desde al domingo siguiente, luego de lunes a domingo) y se repiten en ciclo (intersemana: 1, 2, 1, 2...).
+// desde al domingo siguiente, luego de lunes a domingo) y se repiten en ciclo (1, 2, ..., N, 1, 2...).
 function diasLaborables(desde, hasta, semanasJornada) {
   const dias = [];
   let semana = 0;
@@ -360,7 +363,7 @@ function calcularAsistencia({ laborables, ayer, primeraMarcacion, tiempos }) {
 
 // Colaboradores con contrato (planilla): el contrato más reciente de cada uno.
 // estado_empl indica si el colaborador sigue activo; semanas_jornada = 0 si no tiene jornada,
-// 2 si es intersemana. El cargo (cargo_empl) se traduce en el frontend.
+// o la cantidad de semanas alternadas. El cargo (cargo_empl) se traduce en el frontend.
 // dias_no_asistio: días con horario (editar jornada) sin marcación, desde que inició el contrato
 // hasta ayer (hoy aún puede marcar) o hasta fecha_hasta. null si el contrato no tiene horario.
 // minutos_tardanza: en los días asistidos con horario (hasta hoy), primera marcación - hora de entrada,
@@ -439,7 +442,7 @@ const obtenerColaboradoresConContrato = async (req = request, res = response) =>
         ORDER BY e.estado_empl DESC, e.nombre_empl ASC
       `);
 
-    // Horario de cada contrato (1 semana, o 2 si es intersemana)
+    // Horario de cada contrato (1 semana, o varias alternadas)
     const uidsJornada = [...new Set(result.recordset.map((c) => c.uid_jornada).filter(Boolean))];
     const jornadas = uidsJornada.length
       ? await Jornada.findAll({
