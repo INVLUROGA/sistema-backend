@@ -59,6 +59,7 @@ const getProspectosLead = async (req = request, res = response) => {
         {
           model: Empleado,
           attributes: [
+            "estado_empl",
             [
               Sequelize.fn(
                 "CONCAT",
